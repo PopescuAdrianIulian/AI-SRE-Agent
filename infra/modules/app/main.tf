@@ -66,7 +66,7 @@ resource "aws_launch_template" "app" {
   }
 
   credit_specification {
-    cpu_credits = "standard"
+    cpu_credits = "unlimited"
   }
 
   metadata_options {
@@ -97,15 +97,16 @@ resource "aws_launch_template" "app" {
 }
 
 resource "aws_autoscaling_group" "app" {
-  max_size                  = 4
-  min_size                  = 2
-  name                      = var.name
-  desired_capacity          = 2
-  vpc_zone_identifier       = var.subnet_ids
-  target_group_arns         = [aws_lb_target_group.app.arn]
-  health_check_type         = "ELB"
-  health_check_grace_period = 180
-  wait_for_elb_capacity     = 2
+  max_size                         = 4
+  min_size                         = 2
+  name                             = var.name
+  desired_capacity                 = 2
+  vpc_zone_identifier              = var.subnet_ids
+  target_group_arns                = [aws_lb_target_group.app.arn]
+  health_check_type                = "ELB"
+  health_check_grace_period        = 300
+  wait_for_elb_capacity            = 2
+  ignore_failed_scaling_activities = true
 
   launch_template {
     id      = aws_launch_template.app.id
