@@ -1,0 +1,62 @@
+name: deploy
+
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        type: choice
+        options: [apply, destroy]
+        default: apply
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency: deploy-dev
+
+env:
+  IMAGE_TAG: ${{ github.sha }}
+
+jobs:
+  deploy:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: eu-north-1
+
+      - uses: aws-actions/amazon-ecr-login@v2
+        id: ecr
+        if: inputs.action == 'apply'
+
+      - name: Build si push imagine
+        if: inputs.action == 'apply'
+        run: |
+          IMAGE="${{ steps.ecr.outputs.registry }}/ai-sre-app:$IMAGE_TAG"
+          if ! docker manifest inspect "$IMAGE" > /dev/null 2>&1; then
+            docker build -t "$IMAGE" app
+            docker push "$IMAGE"
+          fi
+
+      - uses: hashicorp/setup-terraform@v4
+        with:
+          terraform_version: 1.16.4
+          terraform_wrapper: false
+
+      - name: Terraform ${{ inputs.action }}
+        working-directory: infra/envs/dev
+        run: |
+          terraform init -input=false -backend-config="bucket=${{ vars.TF_STATE_BUCKET }}"
+          terraform ${{ inputs.action }} -input=false -auto-approve -var "image_tag=$IMAGE_TAG"
+
+      - name: Verifica aplicatia
+        if: inputs.action == 'apply'
+        working-directory: infra/envs/dev
+        run: |
+          URL=$(terraform output -raw url)
+          curl --fail --silent --show-error --retry 10 --retry-all-errors --retry-delay 6 "$URL/"
+          echo "Aplicatia: $URL" >> "$GITHUB_STEP_SUMMARY"

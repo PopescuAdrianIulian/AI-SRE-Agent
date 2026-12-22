@@ -1,0 +1,51 @@
+name: plan
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+  id-token: write
+
+
+
+jobs:
+  plan:
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Testeaza aplicatia
+        working-directory: app
+        run: |
+          python3 -m venv /tmp/venv
+          /tmp/venv/bin/pip install -q -r requirements.txt
+          /tmp/venv/bin/python -m unittest
+
+      - uses: hashicorp/setup-terraform@v4
+        with:
+          terraform_version: 1.16.4
+
+      - run: terraform fmt -check -recursive infra
+
+      - uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ vars.AWS_PLAN_ROLE_ARN }}
+          aws-region: eu-north-1
+
+      - name: Terraform plan
+        working-directory: infra/envs/dev
+        run: |
+          terraform init -input=false -backend-config="bucket=${{ vars.TF_STATE_BUCKET }}"
+          terraform validate
+          terraform plan -input=false -lock=false -var "image_tag=${{ github.sha }}"
+
+
+
+
+
+
+
+
+
+
