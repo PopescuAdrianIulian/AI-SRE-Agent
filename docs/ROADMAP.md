@@ -10,7 +10,7 @@ Diagrama: [architecture.drawio](architecture.drawio) (deschide în draw.io / app
 - **Repo public** pe GitHub.
 - **Ritm:** 2–3 sesiuni pe săptămână.
 - **Regiune:** `eu-north-1`, profil AWS local `ai-sre`.
-- **FIS** e blocat pe planul gratuit; se rezolvă la începutul fazei 2.
+- **Fără FIS** (cere planul plătit): defectele se provoacă prin SSM Run Command și AWS CLI.
 
 ---
 
@@ -35,12 +35,11 @@ Diagrama: [architecture.drawio](architecture.drawio) (deschide în draw.io / app
 
 ## Faza 2 – Observabilitate + haos (2 sesiuni)
 **Scop:** fiecare tip de defect e **detectat**.
-- Întâi: deblocat FIS (indisponibil pe planul gratuit)
 - CloudWatch: loguri app, alarme (UnHealthyHostCount, 5xx, CPU, latență), dashboard
-- Experimente FIS, câte unul pe rând: terminate instance → CPU stress → kill process → AZ outage → bad deploy
+- Experimente prin SSM / AWS CLI, câte unul pe rând: terminate instance → CPU stress → proces blocat (`docker pause`) → AZ outage → bad deploy
 - Măsori MTTR cu **reparare manuală** → **cifra #1 (baseline)**
 
-**Gata când:** fiecare experiment FIS declanșează alarma potrivită și ai MTTR manual notat.
+**Gata când:** fiecare experiment declanșează alarma potrivită și ai MTTR manual notat.
 
 ## Faza 3 – Auto-remediere fără AI (2–3 sesiuni)
 **Scop:** sistemul se repară singur cu reguli fixe.
@@ -63,7 +62,7 @@ Diagrama: [architecture.drawio](architecture.drawio) (deschide în draw.io / app
 ## Faza 5 – FinOps + prezentare (1–2 sesiuni)
 - EventBridge Scheduler: ASG → 0 noaptea
 - README cu diagrama, tabelul MTTR (manual vs. reguli vs. AI), cost real pe sesiune
-- Video demo (3–5 min): FIS → alarmă → agent → recuperare → postmortem
+- Video demo (3–5 min): defect → alarmă → agent → recuperare → postmortem
 - Opțional: articol / postare LinkedIn din jurnal
 
 ---
