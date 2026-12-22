@@ -37,7 +37,7 @@ data "aws_ecr_repository" "app" {
 module "network" {
   source = "../../modules/network"
   name   = local.name
-  azs    = ["eu-north-1a", "eu-north-1b"]
+  azs    = ["eu-north-1a", "eu-north-1b", "eu-north-1c"]
 }
 
 module "app" {
