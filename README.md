@@ -4,18 +4,24 @@ O platformă AWS care se repară singură. Aplicația rulează în două zone de
 
 Scopul e să măsor cât scade timpul de recuperare (MTTR): reparare manuală, reguli fixe, apoi agent AI.
 
-## Arhitectura
+## Ce există acum
 
-![Diagrama arhitecturii](docs/img/architecture.png)
+![Arhitectura actuală](docs/img/architecture-current.png)
 
-Sursa editabilă: [docs/architecture.drawio](docs/architecture.drawio)
+Codul se verifică automat la fiecare PR, iar platforma se pornește și se șterge din GitHub Actions, fără chei AWS.
+
+## Unde ajunge
+
+![Arhitectura finală](docs/img/architecture.png)
+
+Surse editabile: [actuală](docs/architecture-current.drawio) · [finală](docs/architecture.drawio)
 
 ## Progres
 
 | Fază | Stare |
 |---|---|
-| 0 – Fundația | În lucru |
-| 1 – Platforma | Urmează |
+| 0 – Fundația | Gata |
+| 1 – Platforma | În lucru |
 | 2 – Observabilitate + haos | Urmează |
 | 3 – Auto-remediere fără AI | Urmează |
 | 4 – Agent AI + memorie | Urmează |
@@ -24,5 +30,7 @@ Sursa editabilă: [docs/architecture.drawio](docs/architecture.drawio)
 **Făcut până acum**
 - Arhitectura și planul pe faze
 - Acces AWS configurat în `eu-north-1`, cu buget lunar de $10
+- Pipeline GitHub Actions fără chei AWS (OIDC): `plan` la fiecare PR, `apply` și `destroy` la cerere
+- Platforma în Terraform: rețea în 3 zone, load balancer, 2 servere în Auto Scaling group, DynamoDB
 
 Detalii: [roadmap](docs/ROADMAP.md) · [jurnalul sesiunilor](docs/journal/)
