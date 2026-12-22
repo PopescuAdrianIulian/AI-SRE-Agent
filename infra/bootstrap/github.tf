@@ -64,6 +64,22 @@ data "aws_iam_policy_document" "deploy" {
     resources = [local.table_arn]
   }
 
+
+  statement {
+    sid     = "Alarms"
+    actions = ["cloudwatch:*"]
+    resources = [
+      "arn:aws:cloudwatch:eu-north-1:${data.aws_caller_identity.current.account_id}:alarm:ai-sre-dev-*",
+      "arn:aws:cloudwatch::${data.aws_caller_identity.current.account_id}:dashboard/ai-sre-dev",
+    ]
+  }
+
+  statement {
+    sid       = "ReadAlarms"
+    actions   = ["cloudwatch:DescribeAlarms"]
+    resources = ["*"]
+  }
+
   statement {
     sid       = "PublicAmiParameter"
     actions   = ["ssm:GetParameter"]
@@ -147,6 +163,8 @@ output "plan_role_arn" {
 output "deploy_role_arn" {
   value = aws_iam_role.deploy.arn
 }
+
+
 
 
 

@@ -40,6 +40,12 @@ data "aws_iam_policy_document" "instance" {
     actions   = ["dynamodb:UpdateItem"]
     resources = [local.table_arn]
   }
+
+  statement {
+    sid       = "AppLogs"
+    actions   = ["logs:CreateLogStream", "logs:PutLogEvents"]
+    resources = ["${aws_cloudwatch_log_group.app.arn}:*"]
+  }
 }
 
 resource "aws_iam_role_policy" "instance" {

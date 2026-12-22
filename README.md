@@ -1,6 +1,6 @@
 # AI SRE Agent
 
-O platformă AWS care se repară singură. Aplicația rulează în două zone de disponibilitate, iar când ceva pică, un agent AI citește metricile și incidentele trecute, alege un runbook dintr-o listă fixă și verifică dacă serviciul și-a revenit. Acțiunile distructive cer aprobare umană.
+O platformă AWS care se repară singură. Aplicația rulează pe 2 servere, într-o rețea întinsă pe 3 zone de disponibilitate, iar când ceva pică, un agent AI citește metricile și incidentele trecute, alege un runbook dintr-o listă fixă și verifică dacă serviciul și-a revenit. Acțiunile distructive cer aprobare umană.
 
 Scopul e să măsor cât scade timpul de recuperare (MTTR): reparare manuală, reguli fixe, apoi agent AI.
 
@@ -22,7 +22,7 @@ Surse editabile: [actuală](docs/architecture-current.drawio) · [finală](docs/
 |---|---|
 | 0 – Fundația | Gata |
 | 1 – Platforma | În lucru |
-| 2 – Observabilitate + haos | Urmează |
+| 2 – Observabilitate + haos | În lucru |
 | 3 – Auto-remediere fără AI | Urmează |
 | 4 – Agent AI + memorie | Urmează |
 | 5 – FinOps + prezentare | Urmează |
