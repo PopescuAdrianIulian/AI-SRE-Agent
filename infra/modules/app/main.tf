@@ -68,6 +68,9 @@ resource "aws_launch_template" "app" {
   credit_specification {
     cpu_credits = "unlimited"
   }
+  monitoring {
+    enabled = true
+  }
 
   metadata_options {
     http_tokens                 = "required"
