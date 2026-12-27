@@ -403,7 +403,8 @@ resource "aws_sfn_state_machine" "remediation" {
           DesiredConfiguration = { LaunchTemplate = { LaunchTemplateName = "ai-sre-dev", Version = "{% $string($previous[0]) %}" } }
           Preferences          = { MinHealthyPercentage = 100, MaxHealthyPercentage = 200, InstanceWarmup = 0, SkipMatching = true }
         }
-        Assign = { rolledBack = true }
+        # Alarma 5xx se stinge abia la vreo 9 minute dupa ultima eroare
+        Assign = { rolledBack = true, wait = 900 }
         Retry  = [{ ErrorEquals = ["States.ALL"], IntervalSeconds = 15, MaxAttempts = 8, BackoffRate = 1 }]
         Catch  = local.fix_error
         Next   = "WaitForRepair"

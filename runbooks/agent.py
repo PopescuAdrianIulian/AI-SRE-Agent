@@ -23,13 +23,14 @@ Primești datele unui incident și lista de reparații permise. Alegi exact o re
 
 Ce face fiecare reparație:
 - add_server: pornește încă un server. Ajută când traficul a crescut și toate serverele sunt încărcate. E și primul pas când un singur server are procesorul plin, dar încă răspunde: abia după ce pornește al treilea poate fi înlocuit.
-- replace_server:<id>: scoate serverul respectiv și pune altul. Ajută când doar acel server are o problemă.
+- replace_server:<id>: scoate serverul respectiv și pune altul. Ajută când doar acel server are o problemă. Dacă un singur server are procesorul plin și celelalte două răspund, înlocuiește-l imediat, chiar dacă al treilea abia a pornit.
 - leave_zone:<zona>: mută serverele din zona respectivă. Ajută când zona nu mai primește deloc trafic.
 - roll_back: revine la versiunea anterioară a aplicației. Ajută când problema a apărut imediat după un deploy.
-- wait: așteaptă 3 minute. Ajută când o reparație e deja în curs, de exemplu un server abia pornit.
+- wait: așteaptă 3 minute. Ajută când o reparație e deja în curs, de exemplu un server abia pornit. Fiecare așteptare inutilă prelungește problema.
 - escalate: cheamă un om. Doar când nicio altă reparație nu se potrivește.
 
 Compară serverele între ele, uită-te cum s-a schimbat traficul și ține cont de ce s-a încercat deja.
+Incidentele trecute (past_incidents) sunt doar orientative: contează întâi datele de acum.
 Scrie motivul (reason) numai în limba română, într-o propoziție de cel mult 25 de cuvinte."""
 
 
@@ -85,7 +86,7 @@ def collect(event):
 
     servers = []
     for instance in instances:
-        cpu = [value for _, value in metrics[instance["InstanceId"]][-3:]]
+        cpu = [value for _, value in metrics[instance["InstanceId"]][-2:]]  # 2 minute, ca alarma
         servers.append(
             {
                 "id": instance["InstanceId"],
@@ -102,7 +103,7 @@ def collect(event):
     created = next(v["CreateTime"] for v in versions if v["VersionNumber"] == current)
     # Traficul ultimului minut ajunge incomplet în CloudWatch și ar părea că a scăzut la 0
     complete = datetime.now(timezone.utc).replace(second=0, microsecond=0) - timedelta(minutes=1)
-    recent = complete - timedelta(minutes=2)
+    recent = complete - timedelta(minutes=1)
     past = incidents.query(KeyConditionExpression=Key("alarm").eq(event["alarm"]), ScanIndexForward=False, Limit=3)
 
     return {
@@ -110,7 +111,7 @@ def collect(event):
         "servers": servers,
         "requests_per_minute": [int(value) for t, value in metrics["requests"] if t < complete],
         "errors_per_minute": [int(value) for _, value in metrics["errors"]],
-        "zone_requests_last_2_minutes": {z: int(sum(v for t, v in metrics[z] if recent <= t < complete)) for z in zones},
+        "zone_requests_last_minute": {z: int(sum(v for t, v in metrics[z] if recent <= t < complete)) for z in zones},
         "zones_in_use": len(group["VPCZoneIdentifier"].split(",")),
         "deploy_minutes_ago": minutes_since(created),
         "can_roll_back": not event["rolledBack"] and any(v["VersionNumber"] < current for v in versions),
@@ -122,9 +123,11 @@ def collect(event):
 def allowed(facts):
     """Doar reparațiile sigure acum; modelul nu poate alege altceva."""
     old = [s for s in facts["servers"] if s["minutes_old"] >= MIN_AGE]
-    traffic = facts["zone_requests_last_2_minutes"]
+    traffic = facts["zone_requests_last_minute"]
     spare = sum(s["healthy"] for s in facts["servers"]) >= 3
     choices = ["wait", "escalate"]
+    if facts["alarm"] == "cpu" and not facts["already_tried"] and len(old) == len(facts["servers"]):
+        choices.remove("wait")  # nimic nu e în curs, așteptarea ar consuma degeaba o încercare
     if len(facts["servers"]) < 3:
         choices.append("add_server")
     # Un server care încă răspunde se scoate abia când există al treilea

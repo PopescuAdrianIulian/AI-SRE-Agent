@@ -24,7 +24,16 @@ def count_visit():
     return int(response["Attributes"]["visits"]["N"])
 
 
+class Server(ThreadingHTTPServer):
+    request_queue_size = 128  # implicit e 5, prea puțin la trafic mare
+    allow_reuse_port = True
+
+
 class Handler(BaseHTTPRequestHandler):
+    # Load balancerul refolosește conexiunile, în loc să deschidă una la fiecare cerere
+    protocol_version = "HTTP/1.1"
+    disable_nagle_algorithm = True
+
     def do_GET(self):
         if self.path == "/health":
             # Fără DynamoDB aici: altfel o problemă la baza de date ar scoate toate serverele din ALB.
@@ -48,4 +57,5 @@ class Handler(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
-    ThreadingHTTPServer(("", 8080), Handler).serve_forever()
+    os.fork()  # două procese pe același port, câte unul pentru fiecare nucleu al serverului
+    Server(("", 8080), Handler).serve_forever()
