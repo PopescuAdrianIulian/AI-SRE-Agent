@@ -98,7 +98,9 @@ resource "aws_cloudwatch_metric_alarm" "cpu" {
   comparison_operator = "GreaterThanThreshold"
   threshold           = 80
   period              = 60
-  evaluation_periods  = 2
+  # 2 minute din ultimele 3: serverul bolnav raporteaza uneori dupa ce se verifica alarma
+  evaluation_periods  = 3
+  datapoints_to_alarm = 2
   treat_missing_data  = "notBreaching"
   alarm_actions       = [local.alarm_topic]
   ok_actions          = [local.alarm_topic]

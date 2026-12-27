@@ -2,6 +2,7 @@ import json
 import os
 import threading
 import unittest
+from http.client import HTTPConnection
 from http.server import ThreadingHTTPServer
 from unittest import mock
 from urllib.error import HTTPError
@@ -32,6 +33,15 @@ class AppTest(unittest.TestCase):
         app.dynamodb.update_item.return_value = {"Attributes": {"visits": {"N": "7"}}}
         status, body = self.get("/")
         self.assertEqual((status, body["visits"]), (200, 7))
+
+    def test_connection_is_reused(self):
+        connection = HTTPConnection("127.0.0.1", self.server.server_port)
+        self.addCleanup(connection.close)
+        for _ in range(2):
+            connection.request("GET", "/health")
+            response = connection.getresponse()
+            response.read()
+            self.assertFalse(response.will_close)
 
     def test_database_down_fails_home_but_not_health(self):
         app.dynamodb.update_item.side_effect = RuntimeError("down")

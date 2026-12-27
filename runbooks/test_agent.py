@@ -25,6 +25,12 @@ class AllowedTest(unittest.TestCase):
         servers = [exam.server("i-1", exam.A, 99, minutes_old=4), exam.server("i-2", exam.B, 50)]
         self.assertEqual(agent.allowed(exam.incident("cpu", servers, roll_back=False)), ["wait", "escalate", "add_server"])
 
+    def test_cpu_waits_only_when_something_is_in_progress(self):
+        servers = [exam.server("i-1", exam.A, 99), exam.server("i-2", exam.B, 5)]
+        self.assertNotIn("wait", agent.allowed(exam.incident("cpu", servers)))
+        servers.append(exam.server("i-3", exam.C, 5, minutes_old=1))
+        self.assertIn("wait", agent.allowed(exam.incident("cpu", servers)))
+
     def test_working_server_is_replaced_only_with_a_spare(self):
         servers = [exam.server("i-1", exam.A, 99), exam.server("i-2", exam.B, 5)]
         self.assertNotIn("replace_server:i-1", agent.allowed(exam.incident("cpu", servers)))
@@ -35,7 +41,7 @@ class AllowedTest(unittest.TestCase):
         facts = exam.incident("healthy-hosts", [exam.server("i-1", exam.A, 5), exam.server("i-2", exam.B, 5)], dead_zone=exam.B)
         self.assertIn("leave_zone:eu-north-1b", agent.allowed(facts))
         self.assertNotIn("leave_zone:eu-north-1b", agent.allowed({**facts, "zones_in_use": 1}))
-        quiet = {**facts, "zone_requests_last_2_minutes": {exam.A: 5, exam.B: 0}}
+        quiet = {**facts, "zone_requests_last_minute": {exam.A: 5, exam.B: 0}}
         self.assertNotIn("leave_zone:eu-north-1b", agent.allowed(quiet))
 
 
@@ -110,7 +116,7 @@ class HandlerTest(unittest.TestCase):
         self.assertEqual([s["id"] for s in result["server"]], ["i-1"])
         sent = json.loads(create.call_args.kwargs["messages"][0]["content"])
         self.assertEqual(sent["incident"]["servers"][0]["cpu_percent"], 98)
-        self.assertEqual(sent["incident"]["zone_requests_last_2_minutes"], {"a": 120, "b": 120})
+        self.assertEqual(sent["incident"]["zone_requests_last_minute"], {"a": 60, "b": 60})
         self.assertEqual(sent["incident"]["requests_per_minute"], [60, 60])
         self.assertEqual(sent["incident"]["alarm"], "cpu")
 
