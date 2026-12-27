@@ -1,13 +1,14 @@
 import json
 import os
 from datetime import datetime, timedelta, timezone
+from functools import cache
 
+import anthropic
 import boto3
 from boto3.dynamodb.conditions import Key
-from botocore.config import Config
 
 NAME = "ai-sre-dev"
-MODEL = os.environ.get("MODEL", "openai.gpt-oss-20b-1:0")
+MODEL = os.environ.get("MODEL", "claude-haiku-5-5")
 MIN_AGE = 5  # minute; serverele mai noi le lăsăm lui ASG
 HOT = 80  # același prag ca alarma de procesor
 
@@ -15,13 +16,13 @@ autoscaling = boto3.client("autoscaling")
 cloudwatch = boto3.client("cloudwatch")
 ec2 = boto3.client("ec2")
 incidents = boto3.resource("dynamodb").Table("ai-sre-incidents")
-bedrock = boto3.client("bedrock-runtime", config=Config(read_timeout=15, retries={"total_max_attempts": 1}))
+ssm = boto3.client("ssm")
 
 PROMPT = """Ești inginer de gardă pentru un site cu 2 servere în spatele unui load balancer.
 Primești datele unui incident și lista de reparații permise. Alegi exact o reparație din listă.
 
 Ce face fiecare reparație:
-- add_server: pornește încă un server. Ajută când traficul a crescut și toate serverele sunt încărcate.
+- add_server: pornește încă un server. Ajută când traficul a crescut și toate serverele sunt încărcate. E și primul pas când un singur server are procesorul plin, dar încă răspunde: abia după ce pornește al treilea poate fi înlocuit.
 - replace_server:<id>: scoate serverul respectiv și pune altul. Ajută când doar acel server are o problemă.
 - leave_zone:<zona>: mută serverele din zona respectivă. Ajută când zona nu mai primește deloc trafic.
 - roll_back: revine la versiunea anterioară a aplicației. Ajută când problema a apărut imediat după un deploy.
@@ -29,7 +30,7 @@ Ce face fiecare reparație:
 - escalate: cheamă un om. Doar când nicio altă reparație nu se potrivește.
 
 Compară serverele între ele, uită-te cum s-a schimbat traficul și ține cont de ce s-a încercat deja.
-Răspunde doar cu JSON: {"choice": "<valoarea exactă din listă>", "reason": "<o propoziție în română>"}"""
+Scrie motivul (reason) numai în limba română, într-o propoziție de cel mult 25 de cuvinte."""
 
 
 def minutes_since(moment):
@@ -99,15 +100,17 @@ def collect(event):
     current = int(group["LaunchTemplate"]["Version"])
     versions = ec2.describe_launch_template_versions(LaunchTemplateName=NAME)["LaunchTemplateVersions"]
     created = next(v["CreateTime"] for v in versions if v["VersionNumber"] == current)
-    recent = datetime.now(timezone.utc) - timedelta(minutes=2)
+    # Traficul ultimului minut ajunge incomplet în CloudWatch și ar părea că a scăzut la 0
+    complete = datetime.now(timezone.utc).replace(second=0, microsecond=0) - timedelta(minutes=1)
+    recent = complete - timedelta(minutes=2)
     past = incidents.query(KeyConditionExpression=Key("alarm").eq(event["alarm"]), ScanIndexForward=False, Limit=3)
 
     return {
         "alarm": event["alarm"].removeprefix(f"{NAME}-"),
         "servers": servers,
-        "requests_per_minute": [int(value) for _, value in metrics["requests"]],
+        "requests_per_minute": [int(value) for t, value in metrics["requests"] if t < complete],
         "errors_per_minute": [int(value) for _, value in metrics["errors"]],
-        "zone_requests_last_2_minutes": {z: int(sum(v for t, v in metrics[z] if t >= recent)) for z in zones},
+        "zone_requests_last_2_minutes": {z: int(sum(v for t, v in metrics[z] if recent <= t < complete)) for z in zones},
         "zones_in_use": len(group["VPCZoneIdentifier"].split(",")),
         "deploy_minutes_ago": minutes_since(created),
         "can_roll_back": not event["rolledBack"] and any(v["VersionNumber"] < current for v in versions),
@@ -120,10 +123,12 @@ def allowed(facts):
     """Doar reparațiile sigure acum; modelul nu poate alege altceva."""
     old = [s for s in facts["servers"] if s["minutes_old"] >= MIN_AGE]
     traffic = facts["zone_requests_last_2_minutes"]
+    spare = sum(s["healthy"] for s in facts["servers"]) >= 3
     choices = ["wait", "escalate"]
     if len(facts["servers"]) < 3:
         choices.append("add_server")
-    choices += [f"replace_server:{s['id']}" for s in old if not s["healthy"] or (s["cpu_percent"] or 0) > HOT]
+    # Un server care încă răspunde se scoate abia când există al treilea
+    choices += [f"replace_server:{s['id']}" for s in old if not s["healthy"] or (spare and (s["cpu_percent"] or 0) > HOT)]
     if sum(traffic.values()) >= 20 and facts["zones_in_use"] > 1:
         choices += [f"leave_zone:{zone}" for zone in sorted({s["zone"] for s in old}) if traffic[zone] == 0]
     if facts["can_roll_back"]:
@@ -131,15 +136,32 @@ def allowed(facts):
     return choices
 
 
+@cache
+def model_client():
+    options = {"timeout": 15, "max_retries": 0}
+    if MODEL.startswith("eu.anthropic."):  # numele modelului în Bedrock
+        return anthropic.AnthropicBedrock(aws_region="eu-north-1", **options)
+    key = ssm.get_parameter(Name="/ai-sre/anthropic-api-key", WithDecryption=True)["Parameter"]["Value"]
+    return anthropic.Anthropic(api_key=key, **options)
+
+
 def ask(facts, choices):
-    response = bedrock.converse(
-        modelId=MODEL,
-        system=[{"text": PROMPT}],
-        messages=[{"role": "user", "content": [{"text": json.dumps({"incident": facts, "choices": choices})}]}],
-        inferenceConfig={"maxTokens": 2000, "temperature": 0},
+    schema = {
+        "type": "object",
+        "properties": {"choice": {"type": "string", "enum": choices}, "reason": {"type": "string"}},
+        "required": ["choice", "reason"],
+        "additionalProperties": False,
+    }
+    response = model_client().messages.create(
+        model=MODEL,
+        max_tokens=4000,
+        system=PROMPT,
+        messages=[{"role": "user", "content": json.dumps({"incident": facts, "choices": choices})}],
+        output_config={"effort": "medium", "format": {"type": "json_schema", "schema": schema}},
     )
-    text = "".join(block.get("text", "") for block in response["output"]["message"]["content"])
-    answer = json.loads(text[text.find("{") : text.rfind("}") + 1])
+    if response.stop_reason != "end_turn":
+        raise ValueError(f"Raspuns incomplet: {response.stop_reason}")
+    answer = json.loads("".join(block.text for block in response.content if block.type == "text"))
     if answer["choice"] not in choices:
         raise ValueError(f"Alegere nepermisa: {answer['choice']}")
     return answer["choice"], str(answer["reason"])[:300]

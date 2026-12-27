@@ -1,6 +1,7 @@
 import json
 import unittest
 from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
 from unittest import mock
 
 with mock.patch("boto3.client"), mock.patch("boto3.resource"):
@@ -9,8 +10,9 @@ with mock.patch("boto3.client"), mock.patch("boto3.resource"):
     import postmortem
 
 
-def reply(text):
-    return {"output": {"message": {"content": [{"reasoningContent": {}}, {"text": text}]}}}
+def reply(text, stop_reason="end_turn"):
+    content = [SimpleNamespace(type="thinking"), SimpleNamespace(type="text", text=text)]
+    return SimpleNamespace(stop_reason=stop_reason, content=content)
 
 
 class AllowedTest(unittest.TestCase):
@@ -23,6 +25,12 @@ class AllowedTest(unittest.TestCase):
         servers = [exam.server("i-1", exam.A, 99, minutes_old=4), exam.server("i-2", exam.B, 50)]
         self.assertEqual(agent.allowed(exam.incident("cpu", servers, roll_back=False)), ["wait", "escalate", "add_server"])
 
+    def test_working_server_is_replaced_only_with_a_spare(self):
+        servers = [exam.server("i-1", exam.A, 99), exam.server("i-2", exam.B, 5)]
+        self.assertNotIn("replace_server:i-1", agent.allowed(exam.incident("cpu", servers)))
+        servers.append(exam.server("i-3", exam.C, 5, minutes_old=3))
+        self.assertIn("replace_server:i-1", agent.allowed(exam.incident("cpu", servers)))
+
     def test_last_zone_and_quiet_site(self):
         facts = exam.incident("healthy-hosts", [exam.server("i-1", exam.A, 5), exam.server("i-2", exam.B, 5)], dead_zone=exam.B)
         self.assertIn("leave_zone:eu-north-1b", agent.allowed(facts))
@@ -33,17 +41,23 @@ class AllowedTest(unittest.TestCase):
 
 class AskTest(unittest.TestCase):
     def setUp(self):
-        agent.bedrock = mock.Mock()
+        agent.model_client = mock.Mock()
+        self.create = agent.model_client.return_value.messages.create
 
     def test_valid_answer(self):
-        agent.bedrock.converse.return_value = reply('```json\n{"choice": "wait", "reason": "r"}\n```')
+        self.create.return_value = reply('{"choice": "wait", "reason": "r"}')
         self.assertEqual(agent.ask({}, ["wait"]), ("wait", "r"))
 
     def test_bad_answers_raise(self):
         for text in ('{"choice": "delete_everything", "reason": "r"}', "nu stiu", '{"reason": "r"}'):
-            agent.bedrock.converse.return_value = reply(text)
+            self.create.return_value = reply(text)
             with self.subTest(text), self.assertRaises((ValueError, KeyError)):
                 agent.ask({}, ["wait"])
+
+    def test_cut_off_answer_raises(self):
+        self.create.return_value = reply('{"choice": "wait", "reason": "r"}', stop_reason="max_tokens")
+        with self.assertRaises(ValueError):
+            agent.ask({}, ["wait"])
 
 
 class HandlerTest(unittest.TestCase):
@@ -54,11 +68,12 @@ class HandlerTest(unittest.TestCase):
             return {"InstanceId": id, "SubnetId": f"s-{zone}", "LaunchTime": now - timedelta(hours=1), "Placement": {"AvailabilityZone": zone}}
 
         def metric_data(MetricDataQueries, **_):
-            values = {"i-1": [99, 98, 97], "i-2": [5, 5, 5], "errors": []}
-            times = [now - timedelta(minutes=m) for m in (3, 2.5, 1)]
+            values = {"i-1": [99, 98, 97], "i-2": [5, 5, 5], "i-3": [5, 5, 5], "errors": []}
+            minute = now.replace(second=0, microsecond=0)
+            times = [minute - timedelta(minutes=m) for m in (3, 2, 1)]
             results = []
             for query in MetricDataQueries:
-                v = values.get(query["Label"], [60, 60, 60])
+                v = values.get(query["Label"], [60, 60, 0])  # ultimul minut e incomplet
                 results.append({"Label": query["Label"], "Timestamps": times[: len(v)], "Values": v})
             return {"MetricDataResults": results}
 
@@ -67,7 +82,7 @@ class HandlerTest(unittest.TestCase):
             "AutoScalingGroups": [{"LaunchTemplate": {"Version": "2"}, "VPCZoneIdentifier": "s-a,s-b"}]
         }
         agent.ec2 = mock.Mock()
-        agent.ec2.describe_instances.return_value = {"Reservations": [{"Instances": [instance("i-1", "a"), instance("i-2", "b")]}]}
+        agent.ec2.describe_instances.return_value = {"Reservations": [{"Instances": [instance("i-1", "a"), instance("i-2", "b"), instance("i-3", "b")]}]}
         agent.ec2.describe_launch_template_versions.return_value = {
             "LaunchTemplateVersions": [{"VersionNumber": n, "CreateTime": now - timedelta(minutes=50)} for n in (2, 1)]
         }
@@ -75,13 +90,14 @@ class HandlerTest(unittest.TestCase):
         agent.cloudwatch.get_metric_data.side_effect = metric_data
         agent.incidents = mock.Mock()
         agent.incidents.query.return_value = {"Items": [{"tried": ["wait"], "outcome": "reparat", "minutes": 4}]}
-        agent.bedrock = mock.Mock()
-        agent.bedrock.converse.return_value = reply('{"choice": "replace_server:i-1", "reason": "doar i-1 e plin"}')
+        agent.model_client = mock.Mock()
+        create = agent.model_client.return_value.messages.create
+        create.return_value = reply('{"choice": "replace_server:i-1", "reason": "doar i-1 e plin"}')
 
         result = agent.handler(
             {
                 "alarm": "ai-sre-dev-cpu",
-                "healthy": ["i-1", "i-2"],
+                "healthy": ["i-1", "i-2", "i-3"],
                 "targetGroup": "arn:aws:elasticloadbalancing:eu-north-1:1:targetgroup/ai-sre-dev/1",
                 "loadBalancer": "arn:aws:elasticloadbalancing:eu-north-1:1:loadbalancer/app/ai-sre-dev/2",
                 "rolledBack": False,
@@ -92,9 +108,10 @@ class HandlerTest(unittest.TestCase):
 
         self.assertEqual(result["action"], "replace_server")
         self.assertEqual([s["id"] for s in result["server"]], ["i-1"])
-        sent = json.loads(agent.bedrock.converse.call_args.kwargs["messages"][0]["content"][0]["text"])
+        sent = json.loads(create.call_args.kwargs["messages"][0]["content"])
         self.assertEqual(sent["incident"]["servers"][0]["cpu_percent"], 98)
-        self.assertEqual(sent["incident"]["zone_requests_last_2_minutes"], {"a": 60, "b": 60})
+        self.assertEqual(sent["incident"]["zone_requests_last_2_minutes"], {"a": 120, "b": 120})
+        self.assertEqual(sent["incident"]["requests_per_minute"], [60, 60])
         self.assertEqual(sent["incident"]["alarm"], "cpu")
 
 

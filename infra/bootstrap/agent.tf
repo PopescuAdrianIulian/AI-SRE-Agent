@@ -4,8 +4,15 @@ variable "use_agent" {
   description = "false = doar regulile fixe din faza 3"
 }
 
+variable "use_bedrock" {
+  type        = bool
+  default     = false
+  description = "true = modelul din Bedrock; false = acelasi model, direct de la Anthropic"
+}
+
 locals {
-  model = "openai.gpt-oss-20b-1:0"
+  model   = var.use_bedrock ? "eu.anthropic.claude-haiku-5-5" : "claude-haiku-5-5"
+  account = data.aws_caller_identity.current.account_id
 }
 
 resource "aws_dynamodb_table" "incidents" {
@@ -72,9 +79,12 @@ data "aws_iam_policy_document" "agent" {
   }
 
   statement {
-    sid       = "AskModel"
-    actions   = ["bedrock:InvokeModel"]
-    resources = ["arn:aws:bedrock:eu-north-1::foundation-model/${local.model}"]
+    sid     = "AskModel"
+    actions = [var.use_bedrock ? "bedrock:InvokeModel" : "ssm:GetParameter"]
+    resources = var.use_bedrock ? [
+      "arn:aws:bedrock:eu-north-1:${local.account}:inference-profile/${local.model}",
+      "arn:aws:bedrock:*::foundation-model/anthropic.claude-haiku-5-5",
+    ] : ["arn:aws:ssm:eu-north-1:${local.account}:parameter/ai-sre/anthropic-api-key"]
   }
 
   statement {
@@ -90,14 +100,30 @@ resource "aws_iam_role_policy" "agent" {
   policy = data.aws_iam_policy_document.agent.json
 }
 
+# Biblioteca anthropic, instalata separat de codul agentului
+data "archive_file" "layer" {
+  type        = "zip"
+  source_dir  = "${path.module}/.terraform/layer"
+  output_path = "${path.module}/.terraform/layer.zip"
+}
+
+resource "aws_lambda_layer_version" "anthropic" {
+  layer_name               = "ai-sre-anthropic"
+  compatible_runtimes      = ["python3.13"]
+  compatible_architectures = ["arm64"]
+  filename                 = data.archive_file.layer.output_path
+  source_code_hash         = data.archive_file.layer.output_base64sha256
+}
+
 resource "aws_lambda_function" "agent" {
   function_name    = "ai-sre-agent"
   role             = aws_iam_role.agent.arn
   runtime          = "python3.13"
   architectures    = ["arm64"]
   handler          = "agent.handler"
-  timeout          = 20
-  memory_size      = 512
+  timeout          = 28
+  memory_size      = 1024
+  layers           = [aws_lambda_layer_version.anthropic.arn]
   filename         = data.archive_file.agent.output_path
   source_code_hash = data.archive_file.agent.output_base64sha256
 
