@@ -24,7 +24,9 @@ jobs:
 
       - name: Testeaza aprobarea
         working-directory: runbooks
-        run: /tmp/venv/bin/python -m unittest
+        run: |
+          /tmp/venv/bin/pip install -q -r requirements.txt
+          /tmp/venv/bin/python -m unittest
 
       - uses: hashicorp/setup-terraform@v4
         with:

@@ -1,6 +1,6 @@
 """Examen: reguli fixe vs. AI pe aceleași incidente. Răspunsurile corecte sunt scrise înainte de prima rulare.
 
-Rulare: AWS_PROFILE=ai-sre uv run --with boto3 python exam.py
+Rulare: AWS_PROFILE=ai-sre uv run --python 3.13 --with boto3 --with-requirements requirements.txt python exam.py
 """
 
 import sys
