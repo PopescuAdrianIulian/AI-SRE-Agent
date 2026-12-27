@@ -182,6 +182,16 @@ resource "aws_sfn_state_machine" "remediation" {
         Arguments = { AlarmNames = ["{% $alarm %}"] }
         Assign    = { ringing = "{% $states.result.MetricAlarms[0].StateValue = 'ALARM' %}" }
         Catch     = local.check_error
+        Next      = "CheckNight"
+      }
+
+      # Noaptea serverele sunt oprite intentionat, deci nu e nimic de reparat
+      CheckNight = {
+        Type      = "Task"
+        Resource  = "${local.sdk}:autoscaling:describeAutoScalingGroups"
+        Arguments = { AutoScalingGroupNames = ["ai-sre-dev"] }
+        Assign    = { stopped = "{% $states.result.AutoScalingGroups[0].DesiredCapacity = 0 %}" }
+        Catch     = local.check_error
         Next      = "Decide"
       }
 
@@ -189,6 +199,7 @@ resource "aws_sfn_state_machine" "remediation" {
       Decide = {
         Type = "Choice"
         Choices = [
+          { Condition = "{% $stopped %}", Next = "Repaired" },
           { Condition = "{% $count($healthy) >= 2 and $not($ringing) and $tries = 0 %}", Next = "Repaired" },
           { Condition = "{% $count($healthy) >= 2 and $not($ringing) %}", Next = "SaveIncident", Assign = { outcome = "reparat" } },
           { Condition = "{% $tries >= 3 %}", Next = "Escalate" },
